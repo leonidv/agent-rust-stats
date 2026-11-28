@@ -1,0 +1,21 @@
+[package]
+name = "agent-rust-stats"
+version = "0.1.0"
+edition = "2024"
+description = "CLI for reporting Rust source metrics and finding embedded tests in Cargo workspaces"
+readme = "README.md"
+keywords = ["rust", "metrics", "testing", "refactoring", "toon"]
+categories = ["command-line-utilities", "development-tools"]
+
+[dependencies]
+cargo_metadata = "0.20"
+clap = { version = "4", features = ["derive"] }
+proc-macro2 = { version = "1", features = ["span-locations"] }
+quote = "1"
+ra-ap-rustc_lexer = "0.116"
+serde = { version = "1", features = ["derive"] }
+syn = { version = "2", features = ["full", "visit"] }
+toml = "0.8"
+
+[dev-dependencies]
+tempfile = "3"
