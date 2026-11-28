@@ -1,5 +1,4 @@
 use super::*;
-use crate::metrics::Function;
 
 fn file(path: &str, code: usize, embedded: usize) -> FileMetrics {
     FileMetrics {
@@ -21,6 +20,9 @@ fn function(name: &str, role: &'static str) -> Function {
         code_loc: 2,
         role,
         has_docs: true,
+        cyclomatic_complexity: 5,
+        max_nesting_depth: 2,
+        parameter_count: 4,
     }
 }
 
@@ -45,8 +47,15 @@ fn report_scope_and_entity_control_shape_not_cardinality() {
     ];
     let files = [f];
     let summary = "files[1]{path,total_lines,code_loc,non_test_loc,test_loc,function_count,test_case_count}:\n  \"src/a,b.rs\",3,3,1,2,2,1\n";
-    let compact = "path: \"src/a,b.rs\"\nfunctions[2]{name,start_line,end_line,code_loc,role,has_docs}:\n  case,1,3,2,test_case,true\n  helper,1,3,2,test_support,true\n";
-    let expanded = "functions[2]{path,name,start_line,end_line,code_loc,role,has_docs}:\n  \"src/a,b.rs\",case,1,3,2,test_case,true\n  \"src/a,b.rs\",helper,1,3,2,test_support,true\n";
+    let compact = concat!(
+        "path: \"src/a,b.rs\"\n",
+        "functions[2]{name,start_line,end_line,code_loc,role,has_docs,cyclomatic_complexity,max_nesting_depth,parameter_count}:\n",
+        "  case,1,3,2,test_case,true,5,2,4\n  helper,1,3,2,test_support,true,5,2,4\n",
+    );
+    let expanded = concat!(
+        "functions[2]{path,name,start_line,end_line,code_loc,role,has_docs,cyclomatic_complexity,max_nesting_depth,parameter_count}:\n",
+        "  \"src/a,b.rs\",case,1,3,2,test_case,true,5,2,4\n  \"src/a,b.rs\",helper,1,3,2,test_support,true,5,2,4\n",
+    );
     assert_eq!(
         report(&files, Some(path), None),
         format!("{summary}{compact}")
@@ -66,11 +75,29 @@ fn check_orders_rows_and_compares_each_rules_own_metric() {
     files[1].functions = vec![
         function("test", "test_case"),
         function("fixture", "test_support"),
-        function("A::run", "non_test"),
+        Function {
+            cyclomatic_complexity: 4,
+            ..function("A::run", "non_test")
+        },
+        Function {
+            start_line: 4,
+            end_line: 4,
+            code_loc: 1,
+            max_nesting_depth: 1,
+            ..function("later", "non_test")
+        },
     ];
+    files[2].functions = vec![Function {
+        code_loc: 1,
+        parameter_count: 3,
+        ..function("next_file", "non_test")
+    }];
     let mut rules = Rules {
         max_file_length: Some(2),
         max_function_length: Some(1),
+        max_cyclomatic_complexity: Some(4),
+        max_nesting_depth: Some(1),
+        max_parameter_count: Some(3),
         ..Rules::default()
     };
     rules.embedded.max_embedded_test_loc = Some(0);
@@ -79,8 +106,43 @@ fn check_orders_rows_and_compares_each_rules_own_metric() {
         "findings:\n  embedded-tests[3]{path,embedded_test_loc,max_embedded_test_loc,embedded_test_percent,max_embedded_test_percent}:\n",
         "    c.rs,3,0,30,30\n    a.rs,1,0,33.333333333333336,30\n    b.rs,1,0,12.5,30\n",
         "  large-file[2]{path,non_test_loc,max_file_length}:\n    b.rs,7,2\n    c.rs,7,2\n",
-        "  long-function[1]{path,name,start_line,end_line,code_loc,max_function_length}:\n    b.rs,\"A::run\",1,3,2,1\n"
+        "  long-function[1]{path,name,start_line,end_line,code_loc,max_function_length}:\n    b.rs,\"A::run\",1,3,2,1\n",
+        "  complex-function[2]{path,name,start_line,end_line,cyclomatic_complexity,max_cyclomatic_complexity}:\n    b.rs,later,4,4,5,4\n    c.rs,next_file,1,3,5,4\n",
+        "  deep-nesting[2]{path,name,start_line,end_line,max_nesting_depth,limit}:\n    b.rs,\"A::run\",1,3,2,1\n    c.rs,next_file,1,3,2,1\n",
+        "  many-parameters[2]{path,name,start_line,end_line,parameter_count,max_parameter_count}:\n    b.rs,\"A::run\",1,3,4,3\n    b.rs,later,4,4,4,3\n",
     ).into(), true));
+}
+
+#[test]
+fn check_keeps_enabled_function_rules_when_empty_and_omits_disabled_rules() {
+    let mut f = file("f.rs", 3, 0);
+    f.functions.push(function("run", "non_test"));
+    let mut rules = Rules {
+        max_function_length: Some(2),
+        max_cyclomatic_complexity: Some(5),
+        max_nesting_depth: Some(2),
+        max_parameter_count: Some(4),
+        ..Rules::default()
+    };
+    let files = [f];
+    assert_eq!(
+        check(&files, &rules),
+        (
+            "findings:\n  long-function[0]:\n  complex-function[0]:\n  deep-nesting[0]:\n  many-parameters[0]:\n".into(),
+            false,
+        )
+    );
+    rules = Rules {
+        max_parameter_count: Some(0),
+        ..Rules::default()
+    };
+    assert_eq!(
+        check(&files, &rules),
+        (
+            "findings:\n  many-parameters[1]{path,name,start_line,end_line,parameter_count,max_parameter_count}:\n    f.rs,run,1,3,4,0\n".into(),
+            true,
+        )
+    );
 }
 
 #[test]

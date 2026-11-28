@@ -18,23 +18,34 @@
 files[2]{path,total_lines,code_loc,non_test_loc,test_loc,function_count,test_case_count}:
   src/math.rs,3,3,3,0,1,0
   src/units.rs,1,1,1,0,0,0
-functions[1]{path,name,start_line,end_line,code_loc,role,has_docs}:
-  src/math.rs,twice,1,3,3,non_test,false
+functions[1]{path,name,start_line,end_line,code_loc,role,has_docs,cyclomatic_complexity,max_nesting_depth,parameter_count}:
+  src/math.rs,twice,1,3,3,non_test,false,1,0,1
 ```
 
 - `files` содержит по строке на файл, в порядке путей. После пути идут число физических строк, число строк кода, его разбиение на нетестовый и тестовый код, число функций и число тестовых сценариев.
-- `functions` содержит по строке на функцию или метод с телом, в порядке путей и позиций в файле. `name` — имя с контекстом; `start_line` и `end_line` — включительные границы с нумерацией от 1. `role` принимает значения `non_test`, `test_case` или `test_support`; `has_docs` указывает на наличие собственной rustdoc-документации.
+- `functions` содержит по строке на функцию или метод с телом, в порядке путей и позиций в файле. `name` — имя с контекстом; `start_line` и `end_line` — включительные границы с нумерацией от 1. `role` принимает значения `non_test`, `test_case` или `test_support`; `has_docs` указывает на наличие собственной rustdoc-документации. Последние три колонки — целые метрики `cyclomatic_complexity`, `max_nesting_depth` и `parameter_count` для каждой роли. См. [правила подсчёта](./METRICS.ru.md#сложность-вложение-и-параметры).
 - При `--entity file` остаётся только `files`; при `--entity function` — только данные о функциях. В полном отчёте присутствуют обе коллекции, даже если одна из них пуста.
 
 Если область задана **путём к одному файлу**, путь для `functions` указывается один раз в поле `path`, а не повторяется в каждой записи. Таблица `files`, если она запрошена, не меняет форму. Для папки используется форма с колонкой `path`, даже если в ней нашёлся всего один файл.
 
 ```toon
 path: src/math.rs
-functions[1]{name,start_line,end_line,code_loc,role,has_docs}:
-  twice,1,3,3,non_test,false
+functions[1]{name,start_line,end_line,code_loc,role,has_docs,cyclomatic_complexity,max_nesting_depth,parameter_count}:
+  twice,1,3,3,non_test,false,1,0,1
 ```
 
-Например, результат запроса функций для файла без функций:
+Например, `report src/parser.rs --entity function` может вернуть:
+
+```toon
+path: src/parser.rs
+functions[2]{name,start_line,end_line,code_loc,role,has_docs,cyclomatic_complexity,max_nesting_depth,parameter_count}:
+  parse,4,38,31,non_test,true,12,4,7
+  read_input,40,45,6,non_test,false,1,0,2
+```
+
+`count_try_operator` — параметр конфигурации, а не колонка вывода. В `report` и `check` каждый подсчитанный `?` прибавляет один к `cyclomatic_complexity`, когда параметр `true`, и ничего по умолчанию (`false`). Вложение и количество параметров не меняются.
+
+Вот результат запроса функций для файла, где их нет:
 
 ```toon
 path: src/units.rs
@@ -59,7 +70,22 @@ findings:
 - **`large-file`**: одна запись на файл, по порядку путей. В примере 135 строк нетестового кода при максимуме 100.
 - **`long-function`**: одна запись на функцию, по пути и позиции в файле. В примере `Lexer::scan` занимает 70 строк кода при максимуме 60. Диапазон `14–90` помогает найти функцию и не заменяет измерение `code_loc`.
 
-Один файл может встретиться у нескольких правил. Наличие записи означает только выход за порог: полей «ошибка» или «предупреждение» нет.
+Для примера выше `src/parser.rs`, `check src/parser.rs --rule complex-function,deep-nesting,many-parameters` с пределами 10, 3 и 7 сообщает:
+
+```toon
+findings:
+  complex-function[1]{path,name,start_line,end_line,cyclomatic_complexity,max_cyclomatic_complexity}:
+    src/parser.rs,parse,4,38,12,10
+  deep-nesting[1]{path,name,start_line,end_line,max_nesting_depth,limit}:
+    src/parser.rs,parse,4,38,4,3
+  many-parameters[0]:
+```
+
+- **`complex-function`**: последние две колонки — наблюдаемое `cyclomatic_complexity` (12) и настроенный `max_cyclomatic_complexity` (10).
+- **`deep-nesting`**: колонка `max_nesting_depth` — наблюдаемая глубина (4); `limit` — настроенный `max_nesting_depth` (3).
+- **`many-parameters`**: непустая коллекция использует `{path,name,start_line,end_line,parameter_count,max_parameter_count}`. Здесь `parse` имеет ровно семь параметров, поэтому коллекция присутствует, но пуста.
+
+Правила для функций перечисляют только функции и методы `non_test`, которые строго превышают свои пределы. Файл может появиться под несколькими правилами. Наличие записи означает только выход за порог: полей «ошибка» или «предупреждение» нет.
 
 Если проверялось только правило `embedded-tests` и ни один файл не превысил порог, результат выглядит так:
 

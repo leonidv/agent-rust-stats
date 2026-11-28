@@ -68,7 +68,7 @@ impl Drop for Workspace {
 
 fn selected(project: &Project, scope: Option<&Path>) -> Result<Vec<(String, bool)>> {
     Ok(project
-        .analyze(scope)?
+        .analyze(scope, false)?
         .into_iter()
         .map(|f| (f.path, f.non_test_loc == 0))
         .collect())

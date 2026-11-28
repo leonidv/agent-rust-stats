@@ -38,6 +38,18 @@ The `has_docs` field tells you whether the function or method itself has Rust do
 
 A file's `code_loc` is not necessarily the sum of its functions' line counts: code can appear outside functions, and multiple functions can share one physical line.
 
+### Complexity, nesting, and parameters
+
+`report` includes these fields for functions and methods of every role. The corresponding `check` rules apply only to `non_test` functions and methods. The limits below are suggested starting points, not implicit thresholds. A value equal to the limit passes.
+
+| Field | How to count it | Rule and suggested limit |
+|---|---|---|
+| `cyclomatic_complexity` | Start at 1. Add 1 for each `if` (including `if let` and `else if`), `while` (including `while let`), `for`, short-circuit AND or OR, and match guard. For each `match`, add the number of arms minus one, with a minimum contribution of zero. Plain `else` and unconditional `loop` add nothing. | `complex-function`: `max_cyclomatic_complexity = 10` |
+| `max_nesting_depth` | Start at 0 in the function body. Each nested `if`, `match`, `for`, `while`, or `loop` adds one level. Count nesting in expressions as well as bodies, including control flow inside conditions. An `else if` or `else` stays at the level of its `if`; match arms and ordinary blocks add no extra level. Report the deepest level reached. | `deep-nesting`: `max_nesting_depth = 3` |
+| `parameter_count` | Count each explicit parameter once, even if its pattern destructures a tuple. Exclude the method receiver, including a typed receiver such as `self: Box<Self>`. | `many-parameters`: `max_parameter_count = 7` |
+
+Complexity and depth skip nested function and closure bodies. Macros are opaque to both metrics: neither the invocation's token contents nor its expansion are analyzed. The `[complex-function]` option `count_try_operator` defaults to `false`, so `?` adds nothing. With `true`, each counted `?` adds one. For example, `read()?; write()?; Ok(())` has complexity 1 or 3, respectively. The option affects both `report` and `check` but is not a threshold and does not enable the rule on its own.
+
 ## How the tool recognizes test cases
 
 A function counts as a test case if it has one of these attributes:
@@ -98,10 +110,10 @@ Function metrics:
 
 ```toon
 path: src/math.rs
-functions[3]{name,start_line,end_line,code_loc,role,has_docs}:
-  twice,2,4,3,non_test,false
-  "tests::sample",10,10,1,test_support,false
-  "tests::doubles_sample",12,15,4,test_case,false
+functions[3]{name,start_line,end_line,code_loc,role,has_docs,cyclomatic_complexity,max_nesting_depth,parameter_count}:
+  twice,2,4,3,non_test,false,1,0,1
+  "tests::sample",10,10,1,test_support,false,1,0,0
+  "tests::doubles_sample",12,15,4,test_case,false,1,0,0
 ```
 
 ## What changes when you move the tests

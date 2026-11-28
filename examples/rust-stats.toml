@@ -1,0 +1,28 @@
+[embedded-tests]
+# Flag an implementation file with more than this many lines of embedded test code.
+max_embedded_test_loc = 80
+# Also flag it if embedded tests exceed this percentage of its code lines (0–100).
+max_embedded_test_percent = 50
+
+[large-file]
+# Maximum non-test lines of code per file, excluding blank and comment-only lines.
+max_file_length = 100
+
+[long-function]
+# Maximum lines of code per non-test function or method, including its signature.
+max_function_length = 60
+
+
+[complex-function]
+# Maximum cyclomatic complexity per non-test function or method; a straight-line body scores 1.
+max_cyclomatic_complexity = 10
+# Not a threshold. False by default; true adds one point per counted `?` in report and check.
+count_try_operator = false
+
+[deep-nesting]
+# Maximum control-flow nesting per non-test function or method; the function body is level 0.
+max_nesting_depth = 3
+
+[many-parameters]
+# Maximum explicit parameters per non-test function or method; the receiver does not count.
+max_parameter_count = 7

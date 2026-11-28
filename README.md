@@ -38,6 +38,7 @@ Run `agent-rust-stats check --rule embedded-tests`. Files with the most embedded
 ## Usage
 
 ```text
+agent-rust-stats init [--force]
 agent-rust-stats report [FILE_OR_DIRECTORY] [--entity file|function] [--config PATH]
 agent-rust-stats check  [FILE_OR_DIRECTORY] [--rule RULE[,RULE…]] [--config PATH]
 ```
@@ -47,9 +48,10 @@ agent-rust-stats check  [FILE_OR_DIRECTORY] [--rule RULE[,RULE…]] [--config PA
 | `FILE_OR_DIRECTORY` | One optional path. A `.rs` file selects just that file; a directory selects project sources in that directory and its subdirectories. Omit the path to analyze the entire current Cargo project or workspace. |
 | `--entity` | `report` only. Use `file` for file summaries or `function` for functions and methods. Without this filter, the report includes both groups and all their metrics. |
 | `--rule` | `check` only. Select one rule or a comma-separated list. By default, all configured rules apply. |
-| `--config` | Use this TOML file instead of `rust-stats.toml` in the project root. Selecting a file or directory doesn't change the configuration or module context. `report` does not require any rules. |
+| `--config` | For `report` and `check`, use this TOML file instead of `rust-stats.toml` in the project root. Selecting a file or directory doesn't change the configuration or module context. `report` can run without the default file and does not require thresholds; an explicitly selected config file must exist. |
 
 ```sh
+agent-rust-stats init # create rust-stats.toml and install the agent skill
 agent-rust-stats report
 agent-rust-stats report --entity file
 agent-rust-stats report src/parser.rs --entity function
@@ -58,6 +60,8 @@ agent-rust-stats report src/parser/ --entity function     # functions in the mod
 agent-rust-stats check crates/core/ --rule embedded-tests # embedded tests in the crate directory
 agent-rust-stats check src/parser.rs --rule large-file,long-function --config refactor.toml
 ```
+
+`init` creates a starter `rust-stats.toml` and installs the embedded skill at `.agents/skills/agent-rust-stats/SKILL.md` in the current directory. By default it refuses to overwrite either file. Use `init --force` to replace existing files with the embedded versions, saving the previous versions as `rust-stats.toml.bak` and `SKILL.md.bak` next to the originals. Each new backup replaces the previous one. A sample configuration is available at [`examples/rust-stats.toml`](./examples/rust-stats.toml).
 
 Selection is by filesystem path, not Rust module or Cargo package name. If `src/parser.rs` and `src/parser/` sit side by side, selecting the file excludes the directory and vice versa.
 
@@ -75,13 +79,30 @@ max_file_length = 100
 
 [long-function]
 max_function_length = 60
+
+[complex-function]
+max_cyclomatic_complexity = 10
+count_try_operator = false
+
+[deep-nesting]
+max_nesting_depth = 3
+
+[many-parameters]
+max_parameter_count = 7
 ```
 
 - `embedded-tests` selects implementation files by the number of embedded test lines or by their percentage of the file's `code_loc`. Exceeding either configured threshold is enough; percentages are compared without rounding. Set only `max_embedded_test_loc = 0` to find all files with embedded tests. Neither a separate test module nor its `mod tests;` declaration is itself a finding. Each file appears once, even if it exceeds both thresholds, with the largest embedded test blocks first.
 - `large-file` compares a file's `non_test_loc` with `max_file_length`. With a maximum of 100, a file with 100 non-test lines is not listed; one with 101 is.
-- `long-function` compares `code_loc` with `max_function_length` for functions and methods whose role is `non_test`.
+- `long-function` compares `code_loc` with `max_function_length`.
+- `complex-function` compares `cyclomatic_complexity` with `max_cyclomatic_complexity`.
+- `deep-nesting` compares the observed `max_nesting_depth` with the configured `max_nesting_depth`.
+- `many-parameters` compares `parameter_count` with `max_parameter_count`.
+
+These four function rules apply only to `non_test` functions and methods. A value equal to its threshold passes.
 
 Omitted thresholds are not checked. If none are configured for the check, `check` reports a configuration error rather than claiming that all files meet the rules. Unknown rule names and configuration keys are errors too.
+
+`[complex-function].count_try_operator` defaults to `false`. Set it to `true` to add one point per counted `?` in both `report` and `check`. It is not a threshold and does not enable `complex-function` on its own. See [how function metrics are counted](./METRICS.md#complexity-nesting-and-parameters).
 
 ## Output and exit codes
 

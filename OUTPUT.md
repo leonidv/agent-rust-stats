@@ -18,21 +18,32 @@ A full report for a project or directory contains two collections. In this examp
 files[2]{path,total_lines,code_loc,non_test_loc,test_loc,function_count,test_case_count}:
   src/math.rs,3,3,3,0,1,0
   src/units.rs,1,1,1,0,0,0
-functions[1]{path,name,start_line,end_line,code_loc,role,has_docs}:
-  src/math.rs,twice,1,3,3,non_test,false
+functions[1]{path,name,start_line,end_line,code_loc,role,has_docs,cyclomatic_complexity,max_nesting_depth,parameter_count}:
+  src/math.rs,twice,1,3,3,non_test,false,1,0,1
 ```
 
 - `files` has one row per file, sorted by path. After the path come the total number of physical lines, the number of lines of code, the breakdown of those lines into non-test and test code, the number of functions, and the number of test cases.
-- `functions` has one row per function or method with a body, sorted by path and then by position in the file. `name` includes the function's context. `start_line` and `end_line` are 1-based and inclusive. `role` is one of `non_test`, `test_case`, or `test_support`. `has_docs` indicates whether the function or method has its own rustdoc documentation.
+- `functions` has one row per function or method with a body, sorted by path and then by position in the file. `name` includes the function's context. `start_line` and `end_line` are 1-based and inclusive. `role` is one of `non_test`, `test_case`, or `test_support`. `has_docs` indicates whether the function or method has its own rustdoc documentation. The last three columns are the integer metrics `cyclomatic_complexity`, `max_nesting_depth`, and `parameter_count` for every role. See the [counting rules](./METRICS.md#complexity-nesting-and-parameters).
 - With `--entity file`, the report contains only `files`; with `--entity function`, it contains only function data. A full report includes both collections, even if one is empty.
 
 If you specify **a path to a single file**, the path for `functions` appears once in a top-level `path` field rather than in every row. The `files` table keeps the same format if requested. If you specify a directory, the functions table uses the `path` column even if the directory contains only one matching file.
 
 ```toon
 path: src/math.rs
-functions[1]{name,start_line,end_line,code_loc,role,has_docs}:
-  twice,1,3,3,non_test,false
+functions[1]{name,start_line,end_line,code_loc,role,has_docs,cyclomatic_complexity,max_nesting_depth,parameter_count}:
+  twice,1,3,3,non_test,false,1,0,1
 ```
+
+For example, `report src/parser.rs --entity function` can return:
+
+```toon
+path: src/parser.rs
+functions[2]{name,start_line,end_line,code_loc,role,has_docs,cyclomatic_complexity,max_nesting_depth,parameter_count}:
+  parse,4,38,31,non_test,true,12,4,7
+  read_input,40,45,6,non_test,false,1,0,2
+```
+
+`count_try_operator` is a configuration option, not an output column. In both `report` and `check`, each counted `?` adds one to `cyclomatic_complexity` when the option is `true`, and adds nothing by default (`false`). Neither nesting depth nor parameter count changes.
 
 Here's what you get if you request functions for a file that has none:
 
@@ -59,7 +70,22 @@ findings:
 - **`large-file`**: One row per file, sorted by path. The example file has 135 lines of non-test code, above the maximum of 100.
 - **`long-function`**: One row per function, sorted by path and then by position in the file. In the example, `Lexer::scan` has 70 lines of code, above the maximum of 60. The line range `14–90` tells you where to find the function; it isn't a substitute for `code_loc`.
 
-A file can appear under more than one rule. A finding means only that a threshold was exceeded; there are no error or warning fields.
+For the `src/parser.rs` example above, `check src/parser.rs --rule complex-function,deep-nesting,many-parameters` with limits of 10, 3, and 7 reports:
+
+```toon
+findings:
+  complex-function[1]{path,name,start_line,end_line,cyclomatic_complexity,max_cyclomatic_complexity}:
+    src/parser.rs,parse,4,38,12,10
+  deep-nesting[1]{path,name,start_line,end_line,max_nesting_depth,limit}:
+    src/parser.rs,parse,4,38,4,3
+  many-parameters[0]:
+```
+
+- **`complex-function`**: The last two columns are the observed `cyclomatic_complexity` (12) and the configured `max_cyclomatic_complexity` (10).
+- **`deep-nesting`**: The `max_nesting_depth` column is the observed depth (4); `limit` is the configured `max_nesting_depth` (3).
+- **`many-parameters`**: A nonempty collection uses `{path,name,start_line,end_line,parameter_count,max_parameter_count}`. Here `parse` has exactly seven parameters, so the collection is present but empty.
+
+Function rules list only `non_test` functions and methods that strictly exceed their limits. A file can appear under more than one rule. A finding means only that a threshold was exceeded; there are no error or warning fields.
 
 If `embedded-tests` was the only rule checked and no file exceeded a threshold, the result looks like this:
 

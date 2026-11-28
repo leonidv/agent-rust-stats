@@ -1,6 +1,9 @@
 use std::{borrow::Cow, cmp::Reverse, fmt::Write};
 
-use crate::{config::Rules, metrics::FileMetrics};
+use crate::{
+    config::Rules,
+    metrics::{FileMetrics, Function},
+};
 
 fn string(value: &str) -> Cow<'_, str> {
     let quote = value.is_empty()
@@ -68,9 +71,9 @@ pub fn report(files: &[FileMetrics], single: Option<&str>, entity: Option<&str>)
     if entity != Some("file") {
         let columns = if let Some(path) = single {
             writeln!(out, "path: {}", string(path)).unwrap();
-            "name,start_line,end_line,code_loc,role,has_docs"
+            "name,start_line,end_line,code_loc,role,has_docs,cyclomatic_complexity,max_nesting_depth,parameter_count"
         } else {
-            "path,name,start_line,end_line,code_loc,role,has_docs"
+            "path,name,start_line,end_line,code_loc,role,has_docs,cyclomatic_complexity,max_nesting_depth,parameter_count"
         };
         header(
             &mut out,
@@ -87,13 +90,16 @@ pub fn report(files: &[FileMetrics], single: Option<&str>, entity: Option<&str>)
                 }
                 writeln!(
                     out,
-                    "{},{},{},{},{},{}",
+                    "{},{},{},{},{},{},{},{},{}",
                     string(&f.name),
                     f.start_line,
                     f.end_line,
                     f.code_loc,
                     f.role,
-                    f.has_docs
+                    f.has_docs,
+                    f.cyclomatic_complexity,
+                    f.max_nesting_depth,
+                    f.parameter_count
                 )
                 .unwrap();
             }
@@ -112,6 +118,45 @@ fn embedded_percent(file: &FileMetrics) -> f64 {
 
 fn limit<T: ToString>(n: Option<T>) -> String {
     n.map_or_else(|| "null".into(), |n| n.to_string())
+}
+
+fn check_functions(
+    out: &mut String,
+    files: &[FileMetrics],
+    name: &str,
+    columns: &str,
+    max: Option<usize>,
+    metric: fn(&Function) -> usize,
+) -> bool {
+    let Some(max) = max else {
+        return false;
+    };
+    let rows: Vec<_> = files
+        .iter()
+        .flat_map(|file| {
+            file.functions.iter().filter_map(move |f| {
+                if f.role != "non_test" {
+                    return None;
+                }
+                let value = metric(f);
+                (value > max).then_some((&file.path, f, value))
+            })
+        })
+        .collect();
+    header(out, name, rows.len(), columns);
+    let found = !rows.is_empty();
+    for (path, f, value) in rows {
+        writeln!(
+            out,
+            "    {},{},{},{},{value},{max}",
+            string(path),
+            string(&f.name),
+            f.start_line,
+            f.end_line,
+        )
+        .unwrap();
+    }
+    found
 }
 
 pub fn check(files: &[FileMetrics], rules: &Rules) -> (String, bool) {
@@ -167,36 +212,38 @@ pub fn check(files: &[FileMetrics], rules: &Rules) -> (String, bool) {
             .unwrap();
         }
     }
-    if let Some(max) = rules.max_function_length {
-        let rows: Vec<_> = files
-            .iter()
-            .flat_map(|file| {
-                file.functions
-                    .iter()
-                    .filter(|f| f.role == "non_test" && f.code_loc > max)
-                    .map(move |f| (&file.path, f))
-            })
-            .collect();
-        found |= !rows.is_empty();
-        header(
-            &mut out,
-            "  long-function",
-            rows.len(),
-            "path,name,start_line,end_line,code_loc,max_function_length",
-        );
-        for (path, f) in rows {
-            writeln!(
-                out,
-                "    {},{},{},{},{},{max}",
-                string(path),
-                string(&f.name),
-                f.start_line,
-                f.end_line,
-                f.code_loc
-            )
-            .unwrap();
-        }
-    }
+    found |= check_functions(
+        &mut out,
+        files,
+        "  long-function",
+        "path,name,start_line,end_line,code_loc,max_function_length",
+        rules.max_function_length,
+        |f| f.code_loc,
+    );
+    found |= check_functions(
+        &mut out,
+        files,
+        "  complex-function",
+        "path,name,start_line,end_line,cyclomatic_complexity,max_cyclomatic_complexity",
+        rules.max_cyclomatic_complexity,
+        |f| f.cyclomatic_complexity,
+    );
+    found |= check_functions(
+        &mut out,
+        files,
+        "  deep-nesting",
+        "path,name,start_line,end_line,max_nesting_depth,limit",
+        rules.max_nesting_depth,
+        |f| f.max_nesting_depth,
+    );
+    found |= check_functions(
+        &mut out,
+        files,
+        "  many-parameters",
+        "path,name,start_line,end_line,parameter_count,max_parameter_count",
+        rules.max_parameter_count,
+        |f| f.parameter_count,
+    );
     (out, found)
 }
 

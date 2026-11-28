@@ -1,12 +1,97 @@
 use super::*;
 
 fn metrics(source: &str, external: bool) -> FileMetrics {
+    measure_source(source, external, false)
+}
+
+fn measure_source(source: &str, external: bool, count_try_operator: bool) -> FileMetrics {
     measure(
         "src/example.rs".into(),
         source,
         &syn::parse_file(source).unwrap(),
         external,
+        count_try_operator,
     )
+}
+
+#[test]
+fn measures_control_flow_without_counting_else_if_as_deeper() {
+    let source = r#"
+fn branches(a: bool, b: bool) {
+    if a && b || a {
+        while let Some(x) = next() {
+            match x {
+                0 if b => for _ in 0..2 {},
+                _ => loop { break },
+            }
+        }
+    } else if b {
+        { if a {} }
+    } else {
+        match a { _ => () }
+    }
+}
+fn empty_match(x: Never) { match x {} }
+fn chain(x: i32) { if x == 0 {} else if x == 1 {} else if x == 2 {} }
+"#;
+    let stats = metrics(source, false);
+    let measured: Vec<_> = stats
+        .functions
+        .iter()
+        .map(|f| {
+            (
+                f.cyclomatic_complexity,
+                f.max_nesting_depth,
+                f.parameter_count,
+            )
+        })
+        .collect();
+    assert_eq!(measured, [(10, 4, 2), (1, 1, 1), (4, 1, 1)]);
+}
+
+#[test]
+fn separates_nested_functions_and_ignores_closures_and_macro_tokens() {
+    let source = r#"
+fn outer((x, y): (i32, i32)) -> Result<(), E> {
+    read()?;
+    write()?;
+    let _ = || { if true { read()?; } Ok(()) };
+    macro_call!(if true { read()? });
+    fn inner() { loop { if true { break; } } }
+    Ok(())
+}
+trait Example {
+    fn missing(&self);
+    fn with_default(&self, x: i32) { if x > 0 {} }
+}
+impl ExampleType {
+    fn typed(self: Box<Self>, x: i32, y: i32) {}
+}
+"#;
+    for (count_try, expected) in [(false, 1), (true, 3)] {
+        let stats = measure_source(source, false, count_try);
+        let measured: Vec<_> = stats
+            .functions
+            .iter()
+            .map(|f| {
+                (
+                    f.name.as_str(),
+                    f.cyclomatic_complexity,
+                    f.max_nesting_depth,
+                    f.parameter_count,
+                )
+            })
+            .collect();
+        assert_eq!(
+            measured,
+            [
+                ("outer", expected, 0, 1),
+                ("outer::inner", 2, 2, 0),
+                ("Example::with_default", 2, 1, 1),
+                ("ExampleType::typed", 1, 0, 2),
+            ]
+        );
+    }
 }
 
 fn counts(m: &FileMetrics) -> (usize, usize, usize, usize) {

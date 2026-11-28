@@ -62,7 +62,11 @@ impl Project {
         })
     }
 
-    pub fn analyze(&self, scope: Option<&Path>) -> Result<Vec<FileMetrics>> {
+    pub fn analyze(
+        &self,
+        scope: Option<&Path>,
+        count_try_operator: bool,
+    ) -> Result<Vec<FileMetrics>> {
         let scope = scope.map(fs::canonicalize).transpose()?;
         let scope = scope.as_deref();
         if let Some(scope) = scope
@@ -98,7 +102,10 @@ impl Project {
                 let path = self.relative(&module.file)?;
                 // Only exclusively test-reachable files are wholly test code.
                 if !test || !records.contains_key(&path) {
-                    records.insert(path.clone(), metrics::measure(path, &source, &ast, test));
+                    records.insert(
+                        path.clone(),
+                        metrics::measure(path, &source, &ast, test, count_try_operator),
+                    );
                 }
             }
         }
@@ -109,7 +116,13 @@ impl Project {
                 let source = read_source(path)?;
                 let ast = parse(path, &source)?;
                 let test = metrics::cfg_test(&ast.attrs);
-                entry.insert(metrics::measure(name, &source, &ast, test));
+                entry.insert(metrics::measure(
+                    name,
+                    &source,
+                    &ast,
+                    test,
+                    count_try_operator,
+                ));
             }
             Ok(())
         })?;

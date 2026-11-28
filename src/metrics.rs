@@ -4,7 +4,10 @@ use quote::ToTokens;
 use ra_ap_rustc_lexer::{TokenKind, tokenize};
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
-use syn::{Attribute, ForeignItem, ImplItem, Item, Meta, TraitItem};
+use syn::{Attribute, Block, FnArg, ForeignItem, ImplItem, Item, Meta, Signature, TraitItem};
+
+mod control_flow;
+use control_flow::ControlFlow;
 
 #[derive(Debug, Clone)]
 pub struct FileMetrics {
@@ -25,6 +28,9 @@ pub struct Function {
     pub code_loc: usize,
     pub role: &'static str,
     pub has_docs: bool,
+    pub cyclomatic_complexity: usize,
+    pub max_nesting_depth: usize,
+    pub parameter_count: usize,
 }
 
 /// Recognize a direct `cfg(test)` gate, without evaluating Cargo configuration.
@@ -106,6 +112,7 @@ struct Collector<'p> {
     pieces: &'p [Piece],
     // syn::parse_file strips the shebang (but leaves its newline) before parsing.
     span_offset: usize,
+    count_try_operator: bool,
     context: Vec<String>,
     in_test: bool,
     tests: Vec<Range<usize>>,
@@ -124,11 +131,11 @@ impl Collector<'_> {
         node: &'ast T,
         attrs: &[Attribute],
         name: Option<String>,
-        is_function: bool,
+        function: Option<(&Signature, &Block)>,
         walk: fn(&mut Self, &'ast T),
     ) {
         let parent_test = self.in_test;
-        let case = is_function && attrs.iter().any(case_attr);
+        let case = function.is_some() && attrs.iter().any(case_attr);
         self.in_test |= case || cfg_test(attrs);
         if self.in_test && !parent_test {
             self.tests.push(self.bytes(node));
@@ -137,7 +144,8 @@ impl Collector<'_> {
         if let Some(name) = name {
             self.context.push(name);
         }
-        if is_function {
+        if let Some((signature, body)) = function {
+            let flow = ControlFlow::measure(body, self.count_try_operator);
             let span = node.span();
             let bytes = span.byte_range();
             let first = self
@@ -166,6 +174,13 @@ impl Collector<'_> {
                 has_docs: attrs
                     .iter()
                     .any(|a| a.path().is_ident("doc") && matches!(a.meta, Meta::NameValue(_))),
+                cyclomatic_complexity: flow.complexity,
+                max_nesting_depth: flow.max_depth,
+                parameter_count: signature
+                    .inputs
+                    .iter()
+                    .filter(|arg| matches!(arg, FnArg::Typed(_)))
+                    .count(),
             });
         }
         walk(self, node);
@@ -208,13 +223,11 @@ impl<'ast> Visit<'ast> for Collector<'_> {
             Item::Use(i) => (&i.attrs, None),
             _ => return visit::visit_item(self, item),
         };
-        self.scope(
-            item,
-            attrs,
-            name,
-            matches!(item, Item::Fn(_)),
-            visit::visit_item,
-        );
+        let function = match item {
+            Item::Fn(f) => Some((&f.sig, f.block.as_ref())),
+            _ => None,
+        };
+        self.scope(item, attrs, name, function, visit::visit_item);
     }
 
     fn visit_impl_item(&mut self, item: &'ast ImplItem) {
@@ -225,21 +238,23 @@ impl<'ast> Visit<'ast> for Collector<'_> {
             ImplItem::Type(i) => (&i.attrs, Some(i.ident.to_string())),
             _ => return visit::visit_impl_item(self, item),
         };
-        self.scope(
-            item,
-            attrs,
-            name,
-            matches!(item, ImplItem::Fn(_)),
-            visit::visit_impl_item,
-        );
+        let function = match item {
+            ImplItem::Fn(f) => Some((&f.sig, &f.block)),
+            _ => None,
+        };
+        self.scope(item, attrs, name, function, visit::visit_impl_item);
     }
 
     fn visit_trait_item(&mut self, item: &'ast TraitItem) {
         let (attrs, name, body) = match item {
-            TraitItem::Const(i) => (&i.attrs, Some(i.ident.to_string()), false),
-            TraitItem::Fn(i) => (&i.attrs, Some(i.sig.ident.to_string()), i.default.is_some()),
-            TraitItem::Macro(i) => (&i.attrs, None, false),
-            TraitItem::Type(i) => (&i.attrs, Some(i.ident.to_string()), false),
+            TraitItem::Const(i) => (&i.attrs, Some(i.ident.to_string()), None),
+            TraitItem::Fn(i) => (
+                &i.attrs,
+                Some(i.sig.ident.to_string()),
+                i.default.as_ref().map(|body| (&i.sig, body)),
+            ),
+            TraitItem::Macro(i) => (&i.attrs, None, None),
+            TraitItem::Type(i) => (&i.attrs, Some(i.ident.to_string()), None),
             _ => return visit::visit_trait_item(self, item),
         };
         self.scope(item, attrs, name, body, visit::visit_trait_item);
@@ -253,7 +268,7 @@ impl<'ast> Visit<'ast> for Collector<'_> {
             ForeignItem::Type(i) => &i.attrs,
             _ => return visit::visit_foreign_item(self, item),
         };
-        self.scope(item, attrs, None, false, visit::visit_foreign_item);
+        self.scope(item, attrs, None, None, visit::visit_foreign_item);
     }
 }
 
@@ -268,7 +283,13 @@ fn covers(ranges: &mut &[Range<usize>], byte: usize) -> bool {
 
 /// `ast` must be parsed from `source` with source spans (e.g. `syn::parse_file`).
 /// `external_test` indicates a test target or a file reached via a test-only module.
-pub fn measure(path: String, source: &str, ast: &syn::File, external_test: bool) -> FileMetrics {
+pub fn measure(
+    path: String,
+    source: &str,
+    ast: &syn::File,
+    external_test: bool,
+    count_try_operator: bool,
+) -> FileMetrics {
     let total_lines = source.lines().count();
     let source = source.strip_prefix('\u{feff}').unwrap_or(source);
     let span_offset = ast.shebang.as_ref().map_or(0, String::len);
@@ -277,6 +298,7 @@ pub fn measure(path: String, source: &str, ast: &syn::File, external_test: bool)
     let mut collector = Collector {
         pieces: &pieces,
         span_offset,
+        count_try_operator,
         context: Vec::new(),
         in_test: file_test,
         tests: Vec::new(),
