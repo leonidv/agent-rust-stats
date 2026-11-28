@@ -2,9 +2,10 @@
 name = "agent-rust-stats"
 version = "0.1.0"
 edition = "2024"
+license = "GPL-3.0-only"
 description = "CLI for reporting Rust source metrics and finding embedded tests in Cargo workspaces"
 readme = "README.md"
-keywords = ["rust", "metrics", "testing", "refactoring", "toon"]
+keywords = ["rust", "metrics", "testing", "refactoring", "coding-agent"]
 categories = ["command-line-utilities", "development-tools"]
 
 [dependencies]

@@ -92,3 +92,7 @@ The [output reference](./OUTPUT.md) describes the tables, field types, and empty
 | `0` | Nothing exceeded the selected thresholds. |
 | `1` | At least one threshold was exceeded. Read the report from standard output. |
 | `2` | The check could not complete, for example because of a configuration error. |
+
+## License
+
+`agent-rust-stats` is licensed under the [GNU General Public License, version 3 only](./LICENSE) (`GPL-3.0-only`).
