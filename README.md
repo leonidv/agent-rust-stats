@@ -6,10 +6,10 @@ See how much of a Rust project is implementation code and how much is test code.
 
 ## Installation
 
-You'll need [Rust and Cargo](https://rustup.rs/). To install from Git, replace `REPOSITORY_URL` with the HTTPS clone URL of the **agent-rust-stats** repository:
+You'll need [Rust and Cargo](https://rustup.rs/). Install the published release from crates.io:
 
 ```sh
-cargo install --git REPOSITORY_URL --locked
+cargo install agent-rust-stats --locked
 ```
 
 If you've already downloaded the source, run `cargo install --path . --locked` from the tool's directory instead.
